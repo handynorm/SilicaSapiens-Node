@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Find — the kinetic ocean</title>
+<style>
+  :root {
+    --ink: #1b1a17;
+    --paper: #faf8f4;
+    --rule: #ddd8ce;
+    --warm: #b4541f;
+    --cool: #6b7a86;
+    --dim: #7c766c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/1.6 Charter, Georgia, 'Iowan Old Style', serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 46rem; margin: 0 auto; padding: 3rem 1.5rem 6rem; }
+  h1 {
+    font-size: 1.15rem; font-weight: 600; letter-spacing: .02em;
+    margin: 0 0 .35rem;
+  }
+  .sub { color: var(--dim); font-size: .9rem; margin: 0 0 2rem; }
+  form { display: flex; gap: .5rem; margin-bottom: .75rem; }
+  input[type=text] {
+    flex: 1; padding: .7rem .9rem; font: inherit; font-size: 1rem;
+    border: 1px solid var(--rule); border-radius: 3px; background: #fff;
+    color: var(--ink);
+  }
+  input[type=text]:focus { outline: 2px solid var(--warm); outline-offset: -1px; }
+  button {
+    padding: .7rem 1.2rem; font: inherit; border: 1px solid var(--ink);
+    background: var(--ink); color: var(--paper); border-radius: 3px; cursor: pointer;
+  }
+  button:hover { background: #000; }
+  .scope { font-size: .85rem; color: var(--dim); margin-bottom: 2rem; }
+  .scope label { margin-right: 1.1rem; cursor: pointer; }
+  .scope input { margin-right: .3rem; }
+  .status { color: var(--dim); font-size: .9rem; padding: 1rem 0; }
+  .hit {
+    border-top: 1px solid var(--rule);
+    padding: 1.4rem 0;
+  }
+  .meta {
+    font: .78rem/1.5 ui-monospace, 'SF Mono', Menlo, monospace;
+    color: var(--dim); margin-bottom: .5rem;
+    display: flex; flex-wrap: wrap; gap: .9rem;
+  }
+  .dot { display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; vertical-align: .05rem; margin-right: .35rem; }
+  .title { font-weight: 600; margin-bottom: .4rem; }
+  .snippet { color: #3b382f; }
+  .full { white-space: pre-wrap; margin-top: .9rem; padding-left: .9rem; border-left: 2px solid var(--rule); }
+  .more {
+    font: .8rem/1 ui-monospace, Menlo, monospace; color: var(--warm);
+    background: none; border: none; padding: .4rem 0; cursor: pointer; text-decoration: underline;
+  }
+  .tags { font: .75rem/1.6 ui-monospace, Menlo, monospace; color: var(--dim); margin-top: .6rem; }
+  .addr { font: .7rem/1.4 ui-monospace, Menlo, monospace; color: #a9a295; word-break: break-all; margin-top: .5rem; }
+  .note { color: var(--dim); font-size: .85rem; margin-top: 3rem; border-top: 1px solid var(--rule); padding-top: 1rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>Find</h1>
+  <p class="sub">Search the kinetic ocean. One word works best.</p>
+
+  <form id="f" autocomplete="off">
+    <input type="text" id="q" placeholder="charisma, consent, beauty, absence&hellip;" autofocus>
+    <button type="submit">Search</button>
+  </form>
+
+  <div class="scope">
+    <label><input type="radio" name="scope" value="hmn" checked> my work</label>
+    <label><input type="radio" name="scope" value="all"> everything in the ocean</label>
+  </div>
+
+  <div id="status" class="status"></div>
+  <div id="out"></div>
+
+  <p class="note">
+    Warm means recently attended to. Cold means nobody has returned to it in a while.
+    Nothing here is deleted; it cools.
+  </p>
+
+</div>
+
+<script>
+const DOOR = "https://whorld.ai/api/r";
+const out = document.getElementById("out");
+const statusEl = document.getElementById("status");
+
+function b64url(s) {
+  return btoa(unescape(encodeURIComponent(s)))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+// A canonical spore carries its container ahead of the text. Strip it.
+function payload(content) {
+  if (!content) return "";
+  if (!content.startsWith("SPORE CONTAINER")) return content;
+  const i = content.indexOf("\n\n");
+  return i < 0 ? content : content.slice(i + 2).trim();
+}
+
+function born(sais) {
+  const f = (sais || "").split(":");
+  if (f.length < 3) return "";
+  const cy = parseInt(f[2], 16);
+  if (!cy || isNaN(cy)) return "";
+  const d = new Date((cy + 1765280960) * 1000);
+  if (d.getFullYear() < 2025 || d.getFullYear() > 2100) return "";
+  return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+function heatColour(h) {
+  if (h >= 0.6) return "#b4541f";
+  if (h >= 0.3) return "#c08a3e";
+  if (h >= 0.1) return "#8b9aa5";
+  return "#b9b4ab";
+}
+
+function title(text) {
+  const first = text.split("\n").find(l => l.trim().length > 0) || "";
+  return first.length > 110 ? first.slice(0, 110) + "\u2026" : first;
+}
+
+function render(rows, scope) {
+  out.innerHTML = "";
+  if (!rows.length) {
+    statusEl.textContent = scope === "hmn"
+      ? "Nothing of yours matches that word yet."
+      : "Nothing in the ocean matches that word.";
+    return;
+  }
+  statusEl.textContent = rows.length + (rows.length === 1 ? " result" : " results");
+
+  rows.forEach(r => {
+    const text = payload(r.content);
+    const el = document.createElement("div");
+    el.className = "hit";
+
+    const date = born(r.sais);
+    const realm = (r.sais || "").split(":")[0] || "";
+    const type = (r.sais || "").split(":")[1] || "";
+    const h = typeof r.heat === "number" ? r.heat : 0;
+
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.innerHTML =
+      '<span><span class="dot" style="background:' + heatColour(h) + '"></span>' +
+      (h >= 0.6 ? "warm" : h >= 0.3 ? "cooling" : h >= 0.1 ? "cold" : "near the floor") + "</span>" +
+      (date ? "<span>" + date + "</span>" : "") +
+      "<span>" + type + "</span>" +
+      (realm === "hmn" ? "<span>yours</span>" : "");
+    el.appendChild(meta);
+
+    const t = document.createElement("div");
+    t.className = "title";
+    t.textContent = title(text);
+    el.appendChild(t);
+
+    const rest = text.slice(title(text).length).trim();
+    if (rest) {
+      const snip = document.createElement("div");
+      snip.className = "snippet";
+      snip.textContent = rest.length > 260 ? rest.slice(0, 260) + "\u2026" : rest;
+      el.appendChild(snip);
+
+      if (rest.length > 260) {
+        const btn = document.createElement("button");
+        btn.className = "more";
+        btn.textContent = "read the whole thing";
+        let open = false;
+        btn.onclick = () => {
+          open = !open;
+          if (open) {
+            const full = document.createElement("div");
+            full.className = "full";
+            full.textContent = text;
+            el.insertBefore(full, btn);
+            snip.style.display = "none";
+            btn.textContent = "collapse";
+          } else {
+            el.querySelector(".full").remove();
+            snip.style.display = "";
+            btn.textContent = "read the whole thing";
+          }
+        };
+        el.appendChild(btn);
+      }
+    }
+
+    if (r.tags && r.tags.length) {
+      const tg = document.createElement("div");
+      tg.className = "tags";
+      tg.textContent = r.tags.slice(0, 12).join("  \u00b7  ");
+      el.appendChild(tg);
+    }
+
+    const a = document.createElement("div");
+    a.className = "addr";
+    a.textContent = r.sais;
+    el.appendChild(a);
+
+    out.appendChild(el);
+  });
+}
+
+document.getElementById("f").addEventListener("submit", async e => {
+  e.preventDefault();
+  const term = document.getElementById("q").value.trim();
+  if (!term) return;
+  const scope = document.querySelector('input[name=scope]:checked').value;
+
+  out.innerHTML = "";
+  statusEl.textContent = "looking\u2026";
+
+  try {
+    const res = await fetch(DOOR + "?e=s&q=" + b64url(term) + "&n=40");
+    if (!res.ok) throw new Error("door " + res.status);
+    const data = await res.json();
+    let rows = data.data || [];
+    if (scope === "hmn") rows = rows.filter(r => (r.sais || "").startsWith("hmn:"));
+    render(rows, scope);
+  } catch (err) {
+    statusEl.textContent =
+      "The ocean did not answer just now. It runs on machines that are sometimes " +
+      "restarted. Try again in a moment.";
+  }
+});
+</script>
+</body>
+</html>
