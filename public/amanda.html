@@ -75,6 +75,7 @@ mark{background:var(--mark);color:var(--mark-ink);border-radius:2px;padding:0 1p
 .reader .pagerow .ptext{flex:1 1 auto;min-width:0;max-width:68ch}
 .reader .pagerow figure{flex:0 0 auto;margin:4px 0 0;width:min(372px,42%);position:sticky;top:12px;font:12px/1.4 var(--sans);color:var(--muted);white-space:normal}
 .reader .pagerow figure img{display:block;width:100%;height:auto;border:1px solid var(--line);background:#fff;cursor:zoom-in}
+.reader .pagerow figure img + img{border-top:0}
 .reader .pagerow figure.big{width:min(744px,62%);}
 .reader .pagerow figure.big img{cursor:zoom-out}
 .reader .pagerow figure figcaption{margin-top:6px}
@@ -174,7 +175,8 @@ function addSpore(r){
     var n = part ? parseInt(part.split("-")[1],10) : 0;
     var of = part ? parseInt(part.split("-")[3],10) : 0;
     if (!w.pieces.some(function(p){ return p.sais === r.sais; }))
-      w.pieces.push({ sais:r.sais, n:n, of:of, text:body, born:birth(r.sais) });
+      w.pieces.push({ sais:r.sais, n:n, of:of, text:body, born:birth(r.sais),
+                      page: (function(){ var t = tagValue(tags, /^page-\d{3}$/); return t ? parseInt(t.slice(5),10) : n; })() });
   }
 }
 
@@ -469,7 +471,7 @@ function pageList(w){
     });
     if (!rows.length) return null;
     return joinFromHead(rows[0].sais).then(function(text){
-      var map = {}, re = /^(\d{3}) (?:(top|bottom) )?(hmn:photo:\S+)$/mg, m;
+      var map = {}, re = /^(\d{3}) (?:(top|bottom|\d+of\d+) )?(hmn:photo:\S+)$/mg, m;
       while ((m = re.exec(text))){ var n = parseInt(m[1],10); (map[n] = map[n] || []).push({ half:m[2] || "", sais:m[3] }); }
       return map;
     });
@@ -492,7 +494,7 @@ function showPage(w, n, row, btn){
       var f = el("figure");
       urls.forEach(function(u){ var im = el("img", { src:u, alt:"Page " + n + " of the original scan" }); f.appendChild(im); });
       f.appendChild(el("figcaption", { text:"Page " + n + " of the original scan, as a small picture rebuilt from the ocean" +
-        (urls.length > 1 ? " (two halves, top and bottom)" : "") + ". Click to enlarge. The full scan stays a file with her; the work’s pointer names it by fingerprint." }));
+        (urls.length > 1 ? " (in " + urls.length + " strips, top to bottom)" : "") + ". Click to enlarge. The full scan stays a file with her; the work’s pointer names it by fingerprint." }));
       f.addEventListener("click", function(){ f.classList.toggle("big"); });
       row.appendChild(f);
       btn.textContent = "Hide the original page";
@@ -530,16 +532,25 @@ function openWork(key){
   if (w.shared && w.review) box.appendChild(el("p", { class:"hint", text:"This review was cut from a journal page that also printed other scholars’ reviews. Only her review is here." }));
   var body = el("div", { class:"body" });
   w.pieces.forEach(function(p, i){
-    body.appendChild(el("span", { class:"partmark", text:(w.archive ? "page " : "part ") + p.n + " of " + p.of + " · " + p.sais }));
+    // 2026-11-30: an archive page can be more than one piece; label and picture follow the page tag
+    var pagesInWork = w.pieces.length ? w.pieces[w.pieces.length - 1].page : 0;
+    body.appendChild(el("span", { class:"partmark", text:(w.archive ? "page " + p.page + " of " + pagesInWork : "part " + p.n + " of " + p.of) + " · " + p.sais }));
     var from = w.starts[i], to = from + p.text.length;
     if (!w.archive){ body.appendChild(highlighted(w.text, spans, from, to)); return; }
     var row = el("div", { class:"pagerow" }), txt = el("div", { class:"ptext" });
-    var see = el("button", { type:"button", class:"quiet seepage", text:"See the original page" });
-    see.addEventListener("click", function(){ showPage(w, p.n, row, see); });
-    txt.appendChild(see); txt.appendChild(highlighted(w.text, spans, from, to));
+    var firstOfPage = !i || w.pieces[i - 1].page !== p.page;
+    if (firstOfPage){
+      var see = el("button", { type:"button", class:"quiet seepage", text:"See the original page", "data-page": String(p.page) });
+      see.hidden = true;   // shown once the ocean says this page has a picture
+      see.addEventListener("click", function(){ showPage(w, p.page, row, see); });
+      txt.appendChild(see);
+    }
+    txt.appendChild(highlighted(w.text, spans, from, to));
     row.appendChild(txt); body.appendChild(row);
   });
-  if (w.archive) pageList(w);   // start finding the pictures while she reads
+  if (w.archive) pageList(w).then(function(map){   // show the button only on pages that have a picture
+    box.querySelectorAll("button.seepage").forEach(function(b){ if (map && map[+b.getAttribute("data-page")]) b.hidden = false; });
+  });
   box.appendChild(body);
   out.appendChild(box);
   var firstMark = box.querySelector("mark");
