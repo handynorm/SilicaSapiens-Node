@@ -93,6 +93,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;max-width:72ch}
     <option value="all">All work</option>
     <option value="main">Articles, chapters and essays</option>
     <option value="review">Book reviews</option>
+    <option value="archive">Archive (sources she collected)</option>
   </select>
   <label for="sort">Order</label>
   <select id="sort">
@@ -115,6 +116,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;max-width:72ch}
 <footer>
   Everything on this page is read live from the WHORLD ocean each time it opens. Nothing is stored in the page. Each passage carries the address of the spore it came from, so it can always be found again.
   Texts marked <span class="flag">scanned</span> were read from a scanned PDF by OCR and may contain misread words; check the PDF before quoting.
+  Texts marked <span class="flag">archive</span> are primary sources from her research archive, such as court records, not her own writing; each names where the original is kept.
 </footer>
 </div>
 
@@ -144,9 +146,10 @@ function addSpore(r){
   if (tags.indexOf("amanda-lucia") < 0 || tags.indexOf("full-text") < 0) return;
   var key = tags[1]; if (!key) return;
   var w = state.works[key];
-  if (!w){ w = state.works[key] = { key:key, pieces:[], pointer:null, tags:tags, year:0, title:key, where:"", review:false, ocr:false, shared:false }; }
+  if (!w){ w = state.works[key] = { key:key, pieces:[], pointer:null, tags:tags, year:0, title:key, where:"", review:false, archive:false, ocr:false, shared:false }; }
   var yr = tagValue(tags, /^(19|20)\d\d$/); if (yr) w.year = parseInt(yr,10);
   if (tags.indexOf("book-review") >= 0) w.review = true;
+  if (tags.indexOf("archive") >= 0) w.archive = true;   // 2026-11-30: primary sources she collected
   var body = bodyOf(r.content || "");
   if (tags[0] === "knowledge"){
     w.pointer = r.sais;
@@ -306,7 +309,10 @@ function highlighted(text, spans, from, to){
 function visibleWorks(){
   var kind = $("kind").value;
   return state.order.filter(function(w){
-    return kind === "all" || (kind === "review" ? w.review : !w.review);
+    if (kind === "all") return true;
+    if (kind === "review") return w.review;
+    if (kind === "archive") return w.archive;
+    return !w.review && !w.archive;   // "main": her articles, chapters and essays
   });
 }
 function sorted(list, counts){
@@ -382,6 +388,7 @@ function run(){
     var sec = el("section", { class:"paper" });
     var h = el("h3", null, [ w.title ]);
     if (w.ocr) h.appendChild(el("span", { class:"flag", text:"scanned" }));
+    if (w.archive) h.appendChild(el("span", { class:"flag", text:"archive" }));
     sec.appendChild(h);
     sec.appendChild(el("p", { class:"cite", text: w.where + " · " + r.spans.length + (r.spans.length === 1 ? " match" : " matches") }));
     var tools = el("div", { class:"tools" });
@@ -430,6 +437,7 @@ function openWork(key){
   var box = el("article", { class:"reader" });
   var h = el("h3", null, [ w.title ]); h.style.font = "600 22px/1.3 var(--serif)"; h.style.margin = "0 0 4px";
   if (w.ocr) h.appendChild(el("span", { class:"flag", text:"scanned" }));
+  if (w.archive) h.appendChild(el("span", { class:"flag", text:"archive" }));
   box.appendChild(h);
   box.appendChild(el("p", { class:"cite", text: w.where + " · " + w.words.toLocaleString() + " words in " + w.pieces.length + " pieces" + (spans.length ? " · " + spans.length + " matches marked" : "") }));
   var tools = el("div", { class:"tools" });
