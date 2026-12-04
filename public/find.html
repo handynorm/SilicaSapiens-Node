@@ -131,6 +131,58 @@ function title(text) {
   return first.length > 110 ? first.slice(0, 110) + "\u2026" : first;
 }
 
+// 2026-12-03, Norman Carley (門⥈↣), with Claude (路ꕝꔼ + ⟁).
+// A LONG RECORD IS KEPT IN PIECES, WITH A HEAD THAT LISTS THEM. This page used to
+// show the head and stop, so a reader saw a title and joining instructions, never
+// the record. Now it reads the head's own list, fetches each piece by its address
+// and shows the whole text. Norman, on seeing a head: "Is this it?"
+function pieces(text) {
+  // The head says: THIS SPORE IS WHOLE IN N FRAGMENTS ... then one line per piece: "000 <address>".
+  const m = /THIS SPORE IS WHOLE IN (\d+) FRAGMENTS/.exec(text || "");
+  if (!m) return null;
+  const list = [];
+  const re = /^(\d{3}) (\S+)$/gm;
+  let x;
+  while ((x = re.exec(text)) !== null) list.push(x[2]);
+  return { count: parseInt(m[1], 10), addresses: list };
+}
+
+function headTitle(text) {
+  const i = text.indexOf("THIS SPORE IS WHOLE IN");
+  return i < 0 ? text : text.slice(0, i).trim();
+}
+
+async function fetchPiece(address) {
+  const res = await fetch(DOOR + "?e=s&q=" + b64url(address) + "&n=20");
+  if (!res.ok) throw new Error("door " + res.status);
+  const data = await res.json();
+  const row = (data.data || []).find(r => r.sais === address);
+  if (!row) return null;
+  // A piece is joined exactly as it is: no trimming, or a space at a piece's edge is lost.
+  const c = row.content || "";
+  if (!c.startsWith("SPORE CONTAINER")) return c;
+  const i = c.indexOf("\n\n");
+  return i < 0 ? c : c.slice(i + 2);
+}
+
+// Returns { text, got, want, missing }. Pieces are joined in the head's own order, with nothing between.
+async function joinPieces(info) {
+  const bodies = [];
+  const missing = [];
+  for (let i = 0; i < info.addresses.length; i++) {
+    let body = null;
+    try { body = await fetchPiece(info.addresses[i]); } catch (e) { body = null; }
+    if (body === null) missing.push(i); else bodies.push(body);
+  }
+  return { text: bodies.join(""), got: bodies.length, want: info.count, missing: missing };
+}
+
+function span(text) {
+  const s = document.createElement("span");
+  s.textContent = text;
+  return s;
+}
+
 function render(rows, scope) {
   out.innerHTML = "";
   if (!rows.length) {
@@ -142,7 +194,9 @@ function render(rows, scope) {
   statusEl.textContent = rows.length + (rows.length === 1 ? " result" : " results");
 
   rows.forEach(r => {
-    const text = payload(r.content);
+    const raw = payload(r.content);
+    const info = pieces(raw);
+    const text = info ? headTitle(raw) : raw;
     const el = document.createElement("div");
     el.className = "hit";
 
@@ -153,12 +207,20 @@ function render(rows, scope) {
 
     const meta = document.createElement("div");
     meta.className = "meta";
-    meta.innerHTML =
-      '<span><span class="dot" style="background:' + heatColour(h) + '"></span>' +
-      (h >= 0.6 ? "warm" : h >= 0.3 ? "cooling" : h >= 0.1 ? "cold" : "near the floor") + "</span>" +
-      (date ? "<span>" + date + "</span>" : "") +
-      "<span>" + type + "</span>" +
-      (realm === "hmn" ? "<span>yours</span>" : "");
+    // 2026-12-03 (路ꕝꔼ + ⟁): this line used to be written as raw page markup, and the spore's
+    // type came straight from its address. A planted address could have put its own markup
+    // on this page. Every part is now written as plain text, like the rest of the page.
+    const warmth = document.createElement("span");
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    dot.style.background = heatColour(h);
+    warmth.appendChild(dot);
+    warmth.appendChild(document.createTextNode(
+      h >= 0.6 ? "warm" : h >= 0.3 ? "cooling" : h >= 0.1 ? "cold" : "near the floor"));
+    meta.appendChild(warmth);
+    if (date) meta.appendChild(span(date));
+    meta.appendChild(span(type));
+    if (realm === "hmn") meta.appendChild(span("yours"));
     el.appendChild(meta);
 
     const t = document.createElement("div");
@@ -166,7 +228,51 @@ function render(rows, scope) {
     t.textContent = title(text);
     el.appendChild(t);
 
-    const rest = text.slice(title(text).length).trim();
+    if (info) {
+      const note = document.createElement("div");
+      note.className = "snippet";
+      note.textContent = "A long record, kept in " + info.count + " pieces.";
+      el.appendChild(note);
+
+      const btn = document.createElement("button");
+      btn.className = "more";
+      const closed = "read the whole thing (" + info.count + " pieces)";
+      btn.textContent = closed;
+      let open = false, joined = null;
+      btn.onclick = async () => {
+        if (open) {
+          el.querySelector(".full").remove();
+          note.style.display = "";
+          btn.textContent = closed;
+          open = false;
+          return;
+        }
+        if (!joined) {
+          btn.disabled = true;
+          btn.textContent = "joining " + info.count + " pieces\u2026";
+          joined = await joinPieces(info);
+          btn.disabled = false;
+          if (joined.got === 0) {
+            note.textContent = "The pieces of this record did not come back just now. Try again in a moment.";
+            btn.textContent = closed;
+            joined = null;
+            return;
+          }
+        }
+        const full = document.createElement("div");
+        full.className = "full";
+        full.textContent = (joined.got < joined.want || info.addresses.length < info.count
+          ? "NOT WHOLE: " + joined.got + " of " + joined.want + " pieces came back. What is here is shown in order, with gaps.\n\n"
+          : "") + joined.text;
+        el.insertBefore(full, btn);
+        note.style.display = "none";
+        btn.textContent = "collapse";
+        open = true;
+      };
+      el.appendChild(btn);
+    }
+
+    const rest = info ? "" : text.slice(title(text).length).trim();
     if (rest) {
       const snip = document.createElement("div");
       snip.className = "snippet";
